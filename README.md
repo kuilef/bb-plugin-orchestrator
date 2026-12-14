@@ -35,6 +35,8 @@ We built this implementation in TypeScript for BB on Windows. It uses the BB plu
 
 ## Installation
 
+> **Already have a plugin called `orchestrator`?** Check its source in BB before installing. The community catalog also uses this ID for [Headquarters](https://github.com/ComicBit/bb-plugin-headquarters). Choose a clean BB profile for this project if the other plugin is installed. If you already use a local copy of this project, keep your existing installation until you have backed up its board data.
+
 Review the source first. BB runs third-party plugins with local privileges. See [BB's Git installation guide](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/distribution.md).
 
 From PowerShell on a Windows machine with BB installed, run

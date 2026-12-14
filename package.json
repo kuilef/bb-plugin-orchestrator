@@ -23,6 +23,7 @@
     "host": "./host.ts"
   },
   "bbMarketplace": {
+    "category": "tasks-and-workflows",
     "screenshots": [
       "./docs/images/board.png",
       "./docs/images/review.png"
