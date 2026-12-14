@@ -1,0 +1,57 @@
+{
+  "name": "bb-plugin-orchestrator",
+  "version": "0.5.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "codex",
+    "orchestration",
+    "windows"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.255"
+  },
+  "bb": {
+    "name": "Orchestrator",
+    "description": "A Windows orchestrator for BB with a persistent task board, Codex workers and independent review.",
+    "branding": {
+      "icon": "ListTodo"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "host": "./host.ts"
+  },
+  "bbMarketplace": {
+    "screenshots": [
+      "./docs/images/board.png",
+      "./docs/images/review.png"
+    ]
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.255",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.11.9",
+    "typescript": "^5.7.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "check": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kuilef/bb-plugin-orchestrator.git"
+  },
+  "description": "A Windows orchestrator for BB with a persistent task board, Codex workers and independent review."
+}
