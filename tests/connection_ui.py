@@ -2,6 +2,7 @@
 import json, os
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from ui_browser import launch_ui_browser
 
 here=Path(__file__).resolve().parent.parent
 def load(name):
@@ -20,6 +21,7 @@ let watcher;
 window.msg=[]
 const rpc={call:async (name,opt)=>{
  if(name==='memory')return []
+ if(name==='update'&&opt.change.action==='configure'){board.state.bounds=opt.change.limits;window.limits=board.state.bounds}
  if(name==='connect'){window.msg.push(name);board.connection.waiting=true}
  if(name==='acknowledge'){window.msg.push(opt.sequence);board.connection.unseen=0}
  return JSON.stringify(board)
@@ -32,7 +34,7 @@ const url=URL.createObjectURL(new Blob([BUNDLE],{type:'text/javascript'}));
 import(url).then(m=>{m.default({slots:{navPanel:({component})=>{modules["react-dom/client"].createRoot(document.getElementById('root')).render(modules.react.createElement(component,{subPath:"owner"}))},experimental_threadHeaderRow:()=>{}}})});
 """.replace('BUNDLE',json.dumps(load('dist/app.js')))
 with sync_playwright() as pw:
-    browser=pw.chromium.launch(channel="chrome",headless=True)
+    browser=launch_ui_browser(pw)
     for width in [1040,700,360]:
         page=browser.new_page(viewport={'width':width,'height':920},offline=True,color_scheme='dark' if width==700 else 'light')
         errors=[]
@@ -64,6 +66,18 @@ with sync_playwright() as pw:
         page.evaluate("link('tool')")
         shows('Диалог подключён через orchestrator_queue')
         shows('с момента включения · 3')
+        click('Настройки')
+        cards=page.get_by_label('Активных карточек')
+        workers=page.get_by_label('Исполнителей на доске')
+        expect(cards).to_have_value('3')
+        expect(workers).to_have_value('6')
+        cards.fill('2')
+        workers.fill('4')
+        click('Сохранить настройки')
+        expect(page.locator('.orc-shell header')).to_contain_text('Карточек в работе 0/2')
+        expect(page.locator('.orc-shell header')).to_contain_text('Исполнителей 0/4')
+        assert page.evaluate("limits.cards===2 && limits.parallel===4")
+        assert page.locator('.orc-shell').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         assert not errors,errors
         print('UI OK',width)
         page.close()

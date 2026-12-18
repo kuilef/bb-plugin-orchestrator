@@ -1,6 +1,7 @@
 // Trusted stdio tools staged by the Windows host. No credentials, CLI or chat transport is passed to the model.
 export const toolsPython=String.raw`import sys,os,json,hashlib,subprocess,base64,re,ipaddress,socket,http.client,ssl,urllib.parse
 from pathlib import Path
+from html.parser import HTMLParser
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stdin.reconfigure(encoding="utf-8")
@@ -76,19 +77,67 @@ def fetch(url):
             if r.headers.get_content_type()=="application/pdf":
                 data=r.read(4000001)
                 if len(data)>4000000 or not data.startswith(b"%PDF-"):raise ValueError("Invalid or oversized PDF (4 MB limit)")
-                return url,data
+                return url,data,"application/pdf"
             if not r.headers.get_content_type() in ("text/html","application/xhtml+xml","text/plain"):raise ValueError("Expected HTML or text")
-            html=r.read(2500000).decode(r.headers.get_content_charset() or "utf-8","replace")
-            return url,html
+            data=r.read(2500000).decode(r.headers.get_content_charset() or "utf-8","replace")
+            return url,data,r.headers.get_content_type()
         finally:c.close()
     raise ValueError("Too many redirects")
+
+class DocumentText(HTMLParser):
+    # Static documents only. Never execute page code, fetch subresources or launch a browser.
+    void=set("area base br col embed hr img input link meta param source track wbr".split())
+    ignore=set("script style template iframe object".split())
+    blocks=set("address article aside blockquote br dd div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table tr ul".split())
+
+    def __init__(self):
+        super().__init__()
+        self.parts=[]
+        self.title=[]
+        self.skip=[]
+        self.in_title=self.pre=False
+
+    def handle_starttag(self,tag,attrs):
+        if self.skip:
+            if tag==self.skip[-1]:self.skip.append(tag)
+            return
+        a=dict(attrs)
+        if tag in self.ignore or "hidden" in a or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",a.get("style") or "",re.I):
+            if tag not in self.void:self.skip.append(tag)
+            return
+        if tag=="title":self.in_title=True
+        if tag=="body":self.in_title=False
+        if tag=="pre":self.pre=True
+        if tag in self.blocks:self.parts.append("\n")
+
+    def handle_endtag(self,tag):
+        if self.skip:
+            if tag==self.skip[-1]:self.skip.pop()
+            return
+        if tag in ("title","head"):self.in_title=False
+        if tag=="pre":self.pre=False
+        if tag in self.blocks:self.parts.append("\n")
+        if tag in ("td","th"):self.parts.append("\t")
+
+    def handle_data(self,data):
+        if self.skip:return
+        if self.in_title:self.title.append(data)
+        else:self.parts.append(data if self.pre else re.sub(r"[ \r\n\t\f]+"," ",data))
+
+    def extract(self,html):
+        self.feed(html)
+        self.close()
+        title=" ".join("".join(self.title).split())[:4096]
+        lines=(line.rstrip() for line in "".join(self.parts).splitlines())
+        return title,"\n".join(line for line in lines if line).strip()
 
 def browse(url):
     if conf["fixture"]:
         if url!="fixture:orders":raise ValueError("Only fixture:orders")
         html="<title>Fixture 17</title><p>Items A=11, B=5, A=11, C=9. One row per ID. Reference code WREN.</p>"
-    else:url,html=fetch(url)
-    if isinstance(html,bytes):
+        mime="text/html"
+    else:url,html,mime=fetch(url)
+    if mime=="application/pdf":
         page=urllib.parse.urlsplit(url).fragment
         if page and not re.fullmatch(r"page=[1-9][0-9]{0,3}",page):raise ValueError("Expected #page=N")
         code="""import sys,io,json
@@ -108,17 +157,9 @@ print(json.dumps(dict(title="PDF",pages=len(reader.pages),text="\\n".join(text)[
         proc=subprocess.run([sys.executable,"-I","-c",code,page[5:] or "0"],input=html,capture_output=True,timeout=18,cwd=work,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         if proc.returncode:raise ValueError("PDF extraction failed, try the HTML version")
         return dict(url=url,sha256=hashlib.sha256(html).hexdigest(),**json.loads(proc.stdout))
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as pw:
-        b=pw.chromium.launch(channel="chrome",headless=True,args=["--disable-background-networking"])
-        page=b.new_page(offline=True,java_script_enabled=False,service_workers="block",accept_downloads=False)
-        page.route("**/*",lambda route:route.abort())
-        page.set_content(html,wait_until="domcontentloaded",timeout=10000)
-        text=page.locator("body").inner_text(timeout=4000)[:48000].strip()
-        result={"url":url,"title":page.title(),"text":text}
-        b.close()
-        if not text:raise ValueError("Empty document")
-    return result
+    title,text=("",html.strip()) if mime=="text/plain" else DocumentText().extract(html)
+    if not text:raise ValueError("Empty document")
+    return {"url":url,"title":title,"text":text[:48000]}
 
 def call(n,args):
     if n not in tools or set(args)!=set(tools[n]["inputSchema"]["required"]) or not all(isinstance(v,str) for v in args.values()):raise ValueError("Not granted or invalid arguments")

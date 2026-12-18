@@ -4,7 +4,7 @@ import { z } from "zod"
 export const profile=z.enum(["reader","developer","analyst","researcher","scientist","critic"])
 export const quality=z.enum(["auto","code","analysis","research","science","independent"])
 export const limits=z.object({
-  calls:z.number().int().nonnegative(),parallel:z.number().int().nonnegative(),
+  calls:z.number().int().nonnegative(),parallel:z.number().int().nonnegative(),cards:z.number().int().positive().optional(),
   until:z.number().int().nonnegative(),web:z.boolean(),shell:z.boolean(),projectFiles:z.boolean()
 })
 export const specialist = z.object({

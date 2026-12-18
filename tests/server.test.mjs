@@ -8,6 +8,7 @@ function fixture(percent=10){
  const db=new Database(":memory:"), mock={db,sent:[],calls:[],answers:[],controller:new AbortController()}
  let seq=0
  plugin({
+  experimental_hooks:{on(name,fn){assert.equal(name,"message.dispatch");mock.dispatch=fn}},
   storage:{database:()=>db,migrate:(_,ms)=>ms.forEach(sql=>db.exec(sql))},
   realtime:{publish(){}},events:{on(name,fn){(mock.handlers??={})[name]=fn}},cli:{register(spec){mock.cli=spec.run}},rpc:{register:(_,handlers)=>{mock.rpc=handlers}},
   agents:{registerTool:spec=>mock.tool=spec.execute,configure:fn=>mock.configure=fn},
@@ -36,7 +37,12 @@ function fixture(percent=10){
  mock.read=async(threadId="one")=>JSON.parse(await mock.rpc.read({threadId}))
  mock.update=async(action,text="",extra={})=>mock.rpc.update({threadId:"one",change:change.parse({id:String(++seq),action,text,...extra})})
  mock.ctx={projectId:"project",threadId:"one"}
- mock.active=thread=>mock.configure({project:{id:"project"},thread:{id:thread},provider:{id:"codex"}})
+ mock.active=(thread,extra={})=>mock.configure({project:{id:"project"},thread:{id:thread},provider:{id:"codex"},
+   environment:{id:"env"},host:{id:"host"},...extra})
+ mock.send=(text,extra={})=>assert.deepEqual(mock.dispatch({
+   thread:{projectId:"project",id:"one"},requestedExecution:{providerId:"codex"},initiator:"user",
+   input:{text,blocks:[{type:"text",text}]},queuedMessages:[],attempt:"start-turn",...extra
+ }),{action:"proceed"})
  mock.wait=async pred=>{
    for(let i=0;i<360;i++){if(pred((await mock.read()).state))return;await new Promise(r=>setTimeout(r,40))}
    assert.fail("service timeout")
@@ -45,6 +51,122 @@ function fixture(percent=10){
  return mock
 }
 const response=(action,summary="task",taskId="01")=>({action,summary,taskId,agents:[],options:[],files:[],memory:"",ideas:[]})
+
+test("SQLite service accepts B and starts C while A is still computing, without replaying A",async()=>{
+ const f=fixture()
+ const limits={cards:2,parallel:2,calls:0,until:0,web:false,shell:false,projectFiles:false}
+ await f.update("configure","",{limits})
+ for(const name of ["slow","fast","third"])await f.update("add",name)
+ await f.update("add","dependent",{after:"01"})
+ const delegate=id=>({...response("delegate","plan",id),agents:[{profile:"reader",role:"read",independent:false,model:"gpt-6.3-astra",effort:"xhigh",task:"read "+id}]})
+ const result=summary=>({status:"result",summary,checks:["read"],limits:"",files:[]})
+ let release
+ const slow=new Promise(resolve=>{release=()=>resolve({value:JSON.stringify(result("slow report")),input:1,output:1})})
+ f.answers.push(delegate("01"),()=>slow,delegate("02"),result("fast report"),response("accept","B","02"),response("accept","C","03"),
+   response("accept","A","01"),response("accept","D","04"))
+ await f.update("enable")
+ const runner=f.start()
+ try{
+   await f.wait(s=>s.tasks[2].status==="done")
+   const {state}=await f.read()
+   assert.deepEqual(state.tasks.map(t=>t.status),["work","done","done","backlog"])
+   assert.equal(state.calls.filter(j=>j.status==="running").length,1)
+   assert.match(f.calls[4].prompt,/fast report/)
+   assert.doesNotMatch(f.calls[4].prompt,/slow report/)
+   assert.equal(new Set(f.calls.map(c=>c.id)).size,6)
+   release()
+   await f.wait(s=>s.tasks.every(t=>t.status==="done"))
+   assert.deepEqual((await f.read()).state.tasks.map(t=>t.result),["A","B","C","D"])
+   assert.equal(f.calls.length,8)
+   assert.match(f.calls[6].prompt,/slow report/)
+ }finally{release();await f.close(runner)}
+})
+
+test("first direct request enables the board when BB resolves the workspace, without creating a task",async t=>{
+ const f=fixture()
+ t.after(()=>f.db.close())
+ f.send("Включи оркестратор и проверь данные")
+ assert.deepEqual(f.active("one",{environment:null,host:null}).tools,[])
+ assert.equal((await f.rpc.list()).length,0)
+ const config=f.active("one")
+ assert.deepEqual(config.tools,["orchestrator_queue"])
+ assert.deepEqual(config.skills,["orchestrator"])
+ const {state,connection}=await f.read()
+ assert.equal(state.mode,"on")
+ assert.equal(connection.connected,false)
+ assert.equal(state.tasks.length,0)
+ assert.equal(f.sent.length,0)
+ await assert.rejects(f.tool({action:"add",text:"test"},f.ctx),/status/)
+ await f.tool({action:"status"},f.ctx)
+ f.send("Включи оркестратор")
+ f.active("one")
+ assert.equal((await f.read()).state.rev,state.rev)
+ await f.tool({action:"add",text:"test"},f.ctx)
+ assert.equal((await f.read()).state.tasks.length,1)
+ await f.update("disable")
+ assert.deepEqual(f.active("one").tools,[])
+})
+
+test("activation respects the current owner, pause, saved settings and personal scope",async t=>{
+ const f=fixture()
+ t.after(()=>f.db.close())
+ await f.update("guide","saved")
+ f.send("Активируй оркестратор")
+ f.active("one")
+ assert.equal((await f.read()).state.guide,"saved")
+ await f.update("pause")
+ f.send("Запусти оркестратор")
+ f.active("one")
+ f.send("Включи оркестратор",{thread:{id:"two",projectId:"project"}})
+ assert.deepEqual(f.active("two").tools,[])
+ const {state}=await f.read()
+ assert.equal(state.thread,"one")
+ assert.equal(state.mode,"paused")
+ f.send("Включить оркестратор",{thread:{id:"user1",projectId:"proj_personal"}})
+ const personal={project:{id:"proj_personal"}}
+ assert.deepEqual(f.active("user1",personal).tools,["orchestrator_queue"])
+ assert.deepEqual(f.active("user2",personal).tools,[])
+})
+
+test("only visible direct user requests can activate, including in queued groups",async t=>{
+ const f=fixture()
+ t.after(()=>f.db.close())
+ const text="Включи оркестратор",block={type:"text",text}
+ const row={initiator:"agent",payload:{kind:"inline"},content:[block]}
+ for(const extra of [
+   {initiator:"system"},{initiator:"agent"},{senderThreadId:"two"},{originPluginId:"plugin"},
+   {requestedExecution:{providerId:"pi"}},{thread:{id:"one",projectId:"project",archivedAt:1}},
+   {input:{text,blocks:[{...block,visibility:"agent-only"}]}},
+   {initiator:"mixed",queuedMessages:[row,{...row,initiator:"user",content:[{...block,text:"Привет"}]}]},
+ ]){
+   f.send(text,extra)
+   assert.deepEqual(f.active("one").tools,[])
+ }
+ f.send(text)
+ f.send("Как включить оркестратор?")
+ assert.deepEqual(f.active("one").tools,[])
+ f.send(text,{initiator:"mixed",queuedMessages:[row,{...row,initiator:"user"}]})
+ assert.deepEqual(f.active("one").tools,["orchestrator_queue"])
+})
+
+test("a steer into a running session must have a matching accepted user event",async t=>{
+ const f=fixture()
+ t.after(()=>f.db.close())
+ const text="Включи оркестратор"
+ f.send(text,{attempt:"join-turn"})
+ const signal=async()=>{
+   f.handlers["experimental_thread.events"]({thread:{id:"one",projectId:"project"}})
+   await new Promise(r=>setImmediate(r))
+ }
+ f.events=[{threadId:"one",seq:1,type:"client/turn/requested",createdAt:Date.now(),
+   data:{initiator:"system",input:[{type:"text",text}]}}]
+ await signal()
+ assert.equal((await f.read()).state.mode,"off")
+ f.events[0].data.initiator="user"
+ await signal()
+ assert.equal((await f.read()).state.mode,"on")
+ assert.equal(JSON.parse((await f.cli(["status"],f.ctx)).stdout).mode,"on")
+})
 
 test("Project boundaries, tool activation and thread ownership in real SQLite",async()=>{
  const f=fixture()

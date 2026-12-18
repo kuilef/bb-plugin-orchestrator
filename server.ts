@@ -1,14 +1,15 @@
 import {cliCommand,defineCli,type BbPluginApi} from "@get-bb/plugin-sdk"
-import {connections,queueInput,agentGuidance,canLink,type Channel} from "./connection.ts"
+import {connections,queueInput,agentGuidance,activationGuidance,canLink,type Channel} from "./connection.ts"
 import type {z} from "zod"
 import { randomUUID } from "node:crypto"
 import { rpcContract,hostContract,change } from "./contract.ts"
-import {type State, type Change, type Note,available,handoff,changeState,fail,fresh,log,next,packet,receive,recover,workNeeded} from "./engine.ts"
+import {type State, type Change, type Note,available,handoff,changeState,fail,fresh,log,next,packet,receive,recover,workNeeded,canSchedule,reserved} from "./engine.ts"
 import {graph,summaryOfWaits,causes} from "./insights.ts"
 import {retryFailure} from "./engine.ts"
 import { EvidenceMissing,digest,capabilities,checkBounds,knowledge,scoped,directory,memoryName,type Report } from "./policy.ts"
 import {availableMemory,syncCopies,retrieval,bulletin,record} from "./knowledge.ts"
 import { workerInstructions } from "./worker.ts"
+import {userActivation,visibleRequest} from "./activation.ts"
 
 export default function plugin(bb:BbPluginApi){
   const db=bb.storage.database()
@@ -46,6 +47,38 @@ export default function plugin(bb:BbPluginApi){
     return fresh(key,t.projectId,threadId,t.environmentId,env.hostId,lab?"Стенд инструментов":demo?"Проверка на вымышленных данных":t.title||"Новый проект",demo)
   }
   const links=connections(bb,get,edit)
+  // A first dispatch may not have a workspace yet. Keep only the intent
+  // until BB resolves the turn, never the prompt or attachments.
+  const activation=new Map<string,{project:string;at:number}>()
+  bb.experimental_hooks?.on("message.dispatch",ctx=>{
+    const now=Date.now()
+    for(const [id,a] of activation)if(now-a.at>120_000)activation.delete(id)
+    activation.delete(ctx.thread.id)
+    if(userActivation(ctx))activation.set(ctx.thread.id,{project:ctx.thread.projectId,at:now})
+    return {action:"proceed"}
+  })
+  function activate(blank:State){
+    const intent=activation.get(blank.thread)
+    if(!intent||intent.project!==blank.project||Date.now()-intent.at>120_000)return
+    activation.delete(blank.thread)
+    const state=get(blank.key)??blank
+    // Never steal a running board, resume a pause, or reset a verified link.
+    if(state.mode!=="off")return
+    applyChange(state,blank,change.parse({action:"enable",id:randomUUID()}))
+    links.reset(state.key)
+    bb.realtime.publish("queue",{revision:state.rev})
+  }
+  // Steers can join a running provider without a new configure callback.
+  // Check the accepted user input before acting on a dispatch attempt.
+  async function activateFromEvent(threadId:string){
+    const intent=activation.get(threadId)
+    if(!intent)return
+    const [row]=await bb.sdk.threads.events.list({threadId,types:["client/turn/requested"],order:"desc",limit:1})
+    if(row?.type!=="client/turn/requested"||row.createdAt<intent.at||row.data.initiator!=="user"||row.data.senderThreadId||
+      row.data.originPluginId||row.data.retryOfRequestId||!visibleRequest(row.data.input))return
+    const blank=await lookup(threadId)
+    if(activation.get(threadId)===intent)activate(blank)
+  }
   const view=(s:State)=>JSON.stringify({state:s,shared:s.demo?[]:methods(),connection:links.details(s)})
   async function bound(threadId:string,projectId?:string){
     const blank=await lookup(threadId)
@@ -57,6 +90,7 @@ export default function plugin(bb:BbPluginApi){
   }
   const pending=new Map<string,AbortController>()
   const processing=new Set<string>()
+  const executions=new Set<Promise<void>>()
   async function projectMemory(s:State){
     if(s.demo&&!s.fixtureMemory)return []
     if(!bb.sdk.plugins)throw Error("Нет подключения к BB Memory")
@@ -77,6 +111,15 @@ export default function plugin(bb:BbPluginApi){
       if(entry&&!entry.bbId){entry.bbId=bbId;log(state,"Решение опубликовано в BB Memory · "+bbId)}
     })
   }
+  function applyChange(state:State,blank:State,c:Change){
+    if(c.action==="enable"&&state.mode==="off"){state.host=blank.host;state.environment=blank.environment;state.name=blank.name}
+    const shared=methods()
+    changeState(state,c,blank.thread,shared)
+    if(c.action==="share"||c.action==="removeRule"){
+      db.prepare("INSERT OR REPLACE INTO methods VALUES(1,?)").run(JSON.stringify(shared))
+    }
+    put(state)
+  }
   async function update(threadId:string,c:Change,demo=false,lab=false,checked?:State){
     const blank=await lookup(threadId,demo,lab)
     if(c.action==="publish"){
@@ -91,15 +134,10 @@ export default function plugin(bb:BbPluginApi){
           (checked.watch?.since&&checked.watch.since!==state.watch?.since)))
         throw Error("Очередь изменилась, повторите status")
       if(state.thread!==threadId&&c.action!=="enable"&&state.mode!=="off")throw Error("Для управления откройте диалог координатора")
-      if(c.action==="enable"&&state.mode==="off"){state.host=blank.host;state.environment=blank.environment;state.name=blank.name}
-      const shared=methods()
-      changeState(state,c,threadId,shared)
-      if(c.action==="share"||c.action==="removeRule"){
-        db.prepare("INSERT OR REPLACE INTO methods VALUES(1,?)").run(JSON.stringify(shared))
-      }
-      put(state);return state
+      applyChange(state,blank,c)
+      return state
     })()
-    if(c.action==="disable"||c.action==="enable")links.reset(s.key)
+    if(c.action==="disable"||c.action==="enable"){activation.delete(threadId);links.reset(s.key)}
     if(c.action==="stop")for(const j of s.calls)if(j.status==="cancelled")pending.get(j.id)?.abort()
     bb.realtime.publish("queue",{revision:s.rev})
     return view(s)
@@ -197,18 +235,26 @@ export default function plugin(bb:BbPluginApi){
     }
   }))
   bb.agents.configure(ctx=>{
-    const s=get(scope(ctx.project.id,ctx.thread.id))
-    return s&&s.mode!=="off"&&s.thread===ctx.thread.id&&ctx.provider.id==="codex"?
-      {tools:["orchestrator_queue"],skills:["orchestrator"],instructions:agentGuidance}:
-      {tools:[],skills:[]}
+    const key=scope(ctx.project.id,ctx.thread.id)
+    if(activation.has(ctx.thread.id)&&ctx.provider.id==="codex"&&ctx.environment&&ctx.host){
+      activate(fresh(key,ctx.project.id,ctx.thread.id,ctx.environment.id,ctx.host.id,ctx.thread.title||"Новый проект"))
+    }
+    const s=get(key)
+    if(ctx.provider.id!=="codex")return {tools:[],skills:[]}
+    // A running Codex session may retain its original tool catalog and instructions.
+    return s&&s.mode!=="off"&&s.thread===ctx.thread.id?
+      {tools:["orchestrator_queue"],skills:["orchestrator"],instructions:agentGuidance+" "+activationGuidance}:
+      {tools:[],skills:[],instructions:activationGuidance}
   })
   bb.events.on("experimental_thread.events",({thread})=>{
+    if(activation.has(thread.id))void activateFromEvent(thread.id).catch(()=>bb.log.warn("Не удалось проверить запрос на включение Orchestrator"))
     const s=get(scope(thread.projectId,thread.id))
     if(s?.thread===thread.id&&canLink(s))void links.scan(s)
   })
   bb.events.on("thread.archived",({thread})=>freeze(thread.id))
   bb.events.on("thread.deleted",({thread})=>freeze(thread.id))
   function freeze(thread:string){
+    activation.delete(thread)
     for(const row of db.prepare("SELECT id FROM boards WHERE json_extract(value,'$.thread')=?").all(thread) as {id:string}[]){
       links.reset(row.id)
       edit(row.id,s=>{s.mode="off";log(s,"Диалог координатора закрыт")})
@@ -220,18 +266,19 @@ export default function plugin(bb:BbPluginApi){
       try{receive(staged,id,result);Object.assign(s,staged)}
       catch(e){
         const job=s.calls.find(c=>c.id===id)!
-        job.task=staged.calls.find(c=>c.id===id)!.task;job.dispute=staged.calls.find(c=>c.id===id)!.dispute
+        const attempt=staged.calls.find(c=>c.id===id)!
+        job.task=attempt.task;job.revision=attempt.revision;job.dispute=attempt.dispute
         job.input=result.input;job.output=result.output;job.audit=result.audit
         const t=s.tasks.find(t=>t.id===job.task)
         const problem=message(e)
         if(t&&job.dispute)t.dispute=job.dispute
-        const duringReview=t?.status==="work"&&t.id===s.active
-        const firstDecision=t?.status==="backlog"&&!s.active
+        const duringReview=t?.status==="work"
+        const firstDecision=t?.status==="backlog"
         const rejected=job.owner&&job.status==="running"&&(
           (e instanceof EvidenceMissing&&(firstDecision||duringReview))||
           (duringReview&&/Нет результатов|Нет обязательного|Не пройдена эталонная/.test(problem)))
         if(rejected&&t&&(t.corrections||0)<2){
-          t.status="work";s.active=t.id
+          t.status="work"
           t.corrections=(t.corrections||0)+1
           job.summary="Приёмка отклонена · "+problem
           job.status="error";job.cause="evidence";job.end=Date.now();job.revision=t.revision
@@ -278,11 +325,11 @@ export default function plugin(bb:BbPluginApi){
     })
   }
   async function reconnect(start:State,signal:AbortSignal){
-    const running=start.calls.filter(j=>j.status==="running")
-    if(!running.length)return false
+    const running=start.calls.filter(j=>j.status==="running"&&!pending.has(j.id))
+    if(!running.length)return
     for(const job of running){
       const now=await host.call("inspect",{id:job.id},{hostId:start.host,signal,timeoutMs:15000})
-      if(signal.aborted)return true
+      if(signal.aborted)return
       if(now.status==="done"&&now.result){
         await finish(start.key,job.id,now.result)
       }else if(now.status==="failed"&&now.failure){
@@ -293,15 +340,23 @@ export default function plugin(bb:BbPluginApi){
       }else if(now.status==="missing"&&job.expires){
         edit(start.key,s=>recover(s,job.id))
       }else{
-        const state=edit(start.key,s=>fail(s,job.id,"Исход попытки не подтверждён. Проверьте историю перед повтором."))
-        if(now.status!=="live")await clean(state,job.id)
+        // Retain the claim and audit trail for an uncertain outcome.
+        edit(start.key,s=>fail(s,job.id,"Исход попытки не подтверждён. Проверьте историю перед повтором."))
       }
     }
-    return true
   }
   async function advance(key:string,signal:AbortSignal){
-    const start=get(key)
-    if(!start||await reconnect(start,signal)||!workNeeded(start))return
+    let start=get(key)
+    if(!start)return
+    if(start.calls.some(j=>j.status==="running"&&!pending.has(j.id))){
+      await reconnect(start,signal)
+      start=get(key)
+    }
+    if(!start||signal.aborted||!workNeeded(start))return
+    const handoffReady=start.bridge&&links.details(start)?.connected&&
+      start.tasks.some(t=>t.status==="workspace"&&t.handoff?.stage==="pending")&&
+      !start.tasks.some(t=>t.status==="workspace"&&["sent","claimed"].includes(t.handoff?.stage||""))
+    if(!handoffReady&&!canSchedule(start))return
     const limit=checkBounds(start)
     if(limit){edit(key,s=>{s.hold=limit;log(s,limit)});return}
     const t=await bb.sdk.threads.get({threadId:start.thread})
@@ -309,8 +364,6 @@ export default function plugin(bb:BbPluginApi){
       edit(key,s=>{s.mode="off";s.hold="Диалог изменился. Проверьте привязку."});return
     }
     // Tasks entered on the board are autonomous. A handoff into the conversation needs a checked route.
-    const routeReady=!start.demo&&start.bridge&&links.details(start)?.connected
-    if(start.bridge&&!routeReady&&!workNeeded({...start,bridge:false}))return
     const recent=start.quotaAt>Date.now()-60000
     const quota=recent?start.quota:await bb.sdk.system.usageLimits({hostId:start.host,providerId:"codex",refresh:true,signal}).then(r=>{
       const m=r.codex
@@ -324,7 +377,7 @@ export default function plugin(bb:BbPluginApi){
       .filter(m=>/^gpt-[0-9.]+-(astra|sol|terra|luna)$/.test(m.id)).map(m=>({id:m.id,levels:m.supportedReasoningEfforts.map(e=>e.reasoningEffort).filter(l=>["low","medium","high","xhigh"].includes(l))})))
     if(signal.aborted)return
     const waiting=start.tasks.find(t=>t.status==="workspace"&&t.handoff?.stage==="pending")
-    if(waiting&&routeReady){
+    if(waiting&&handoffReady&&!checkBounds(start,reserved(start)+1)){
       const model=available(models,"astra")
       if(!model)throw Error("Astra недоступна")
       const keyId=waiting.handoff!.key
@@ -332,8 +385,7 @@ export default function plugin(bb:BbPluginApi){
       edit(key,s=>{
         const task=s.tasks.find(t=>t.id===waiting.id)
         if(!links.details(s)?.connected||s.thread!==start.thread||!s.bridge||s.mode!=="on"||s.hold||s.demo||task?.status!=="workspace"||task.handoff?.key!==keyId||task.handoff.stage!=="pending")return
-        const problem=checkBounds(s)
-        if(problem){s.hold=problem;return}
+        if(checkBounds(s,reserved(s)+1))return
         s.spent++
         task.handoff.stage="sent";s.quota=quota;s.models=models;s.quotaAt=Date.now()
         task.step="Запрос направлен координатору BB. Повторная отправка отключена."
@@ -354,6 +406,7 @@ export default function plugin(bb:BbPluginApi){
       }
       return
     }
+    if(!canSchedule(start))return
     const env=await bb.sdk.environments.get({environmentId:start.environment})
     if(env.hostId!==start.host)throw Error("Изменился компьютер проекта")
     const external=await projectMemory(start).catch(e=>{
@@ -367,7 +420,7 @@ export default function plugin(bb:BbPluginApi){
     if(external&&start.syncError?.startsWith("BB Memory недоступна"))edit(key,s=>{s.syncError=""})
     const ids:string[]=[]
     const snapshot=edit(key,s=>{
-      if(s.thread!==start.thread||!workNeeded(s)||s.tasks.some(t=>t.status==="workspace"&&t.handoff?.stage==="pending"&&s.bridge))return
+      if(signal.aborted||s.thread!==start.thread||!workNeeded(s))return
       if(external)syncCopies(s,external)
       s.models=models;s.quota=quota;if(!recent)s.quotaAt=Date.now()
       for(const job of next(s)){
@@ -378,7 +431,9 @@ export default function plugin(bb:BbPluginApi){
       }
     })
     const shared=snapshot.demo?[]:methods()
-    await Promise.all(ids.map(async id=>{
+    // Release the board lock after dispatch. Keep each attempt owned and
+    // cancellable until its result has been committed or the service stops.
+    async function execute(id:string){
       const job=snapshot.calls.find(j=>j.id===id)!
       const controller=new AbortController();pending.set(id,controller)
       const cancel=()=>controller.abort()
@@ -404,7 +459,13 @@ export default function plugin(bb:BbPluginApi){
           }else await clean(s,id)
         }
       }finally{pending.delete(id);signal.removeEventListener("abort",cancel)}
-    }))
+    }
+    for(const id of ids){
+      const run=execute(id).catch(e=>{
+        if(!signal.aborted)edit(key,s=>{s.hold=message(e);log(s,s.hold)})
+      }).finally(()=>executions.delete(run))
+      executions.add(run)
+    }
   }
   function message(e:unknown){return (e instanceof Error?e.message:String(e)).slice(0,650)}
   bb.background.service("queue",{
@@ -422,7 +483,7 @@ export default function plugin(bb:BbPluginApi){
             const job=links.scan(get(id)!).finally(()=>active.delete(job))
             active.add(job)
           }
-          for(const id of processing)if(!watching.has(id)){
+          for(const {id} of db.prepare("SELECT id FROM boards WHERE EXISTS (SELECT 1 FROM json_each(boards.value,'$.calls') WHERE json_extract(value,'$.status')='running')").all() as {id:string}[])if(!watching.has(id)){
             watching.add(id)
             const probe=observe(id,signal).catch(()=>{}).finally(()=>{watching.delete(id);active.delete(probe)})
             active.add(probe)
@@ -445,6 +506,7 @@ export default function plugin(bb:BbPluginApi){
         await new Promise(r=>setTimeout(r,1200))
       }
       await Promise.allSettled(active)
+      await Promise.allSettled(executions)
     }
   })
 }

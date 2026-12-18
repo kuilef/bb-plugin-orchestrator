@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as d:
     assert value(r[0]).strip()=="12" and value(r[1]).strip()=="42"
     assert "WREN" in value(r[2])["text"] and "rpcContract" in value(r[3])
     assert r[4]["isError"] and r[5]["isError"]
-    print("sandboxed Python and shell, offline Chrome, project files and path boundaries: PASS")
+    print("sandboxed Python and shell, static HTML, project files and path boundaries: PASS")
     names,r=serve(home,dict(config,web=True),[("browse",dict(url=u)) for u in ["http://localhost","https://127.0.0.1/","file:///windows/win.ini","https://[::1]/"]])
     assert all(a.get("isError") for a in r) and "shell" not in names
     print("research role and private address rejection: PASS")

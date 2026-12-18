@@ -20,6 +20,8 @@ export const canLink=(s:State)=>!s.demo&&s.mode!=="off"
 export const connectPrompt="[Orchestrator · Проверка связи] Это проверка канала без задания. Вызови orchestrator_queue с action=status. Если такого инструмента нет, выполни bb orchestrator status в этом диалоге (в Windows при отсутствии bb на PATH используй & \"$env:BB_DATA_DIR\\bin\\bb.cmd\" orchestrator status). При ошибке сообщи её. Не добавляй задачи и не запускай агентов. Ответь кратко, какой канал проверен."
 export const agentGuidance="Режим Orchestrator. Перед КАЖДЫМ поручением в этом диалоге выполни orchestrator_queue action=status. При отсутствии инструмента используй bb orchestrator status и bb orchestrator request --payload-stdin с одной строкой JSON той же схемы через стандартный ввод. Проверь ответ и существующие карточки до add. При отсутствии обоих каналов сообщи о проблеме и укажи Оркестратор → Канбан. Не запускай подагентов, workflows или сторонних исполнителей вне очереди. Справочные вопросы не добавляй. Служебные сообщения обрабатывай по навыку orchestrator."
 
+export const activationGuidance="Только при прямой просьбе включить Orchestrator проверь результат через orchestrator_queue action=status или bb orchestrator status. Сообщи фактический режим и связь. Само включение не добавляй как задачу. Отдельное поручение из того же сообщения передай один раз после status через тот же канал. При паузе не возобновляй работу автоматически."
+
 // Evidence of a working channel belongs to this plugin instance, never to a stored on/off flag.
 export function connections(bb:BbPluginApi,get:(key:string)=>State|undefined,edit:(key:string,fn:(s:State)=>void)=>State){
   const live=new Map<string,Runtime>()

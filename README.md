@@ -4,7 +4,7 @@
 
 Give a task to one Codex conversation in [BB](https://github.com/get-bb/bb). The coordinator can answer directly, assign work in parallel, ask for an independent check or bring a decision back to you. The board keeps the assignments, evidence and accepted files together.
 
-**Version 0.5.0** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
+**Version 0.6.0** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
 
 ## A worked example
 
@@ -60,7 +60,7 @@ Confirm the repository in BB's prompt. The URL follows the default branch. BB bu
 | BB | Tested with BB 0.52.0 and plugin SDK 0.6.255. Use a Codex conversation with a working folder. The planner looks for a model ID such as `gpt-6.3-astra`. If your catalog has no matching Astra model, scheduling cannot start. |
 | Codex CLI | Install [Codex](https://github.com/openai/codex) globally via npm and sign in using ChatGPT. Run `codex login status`. The host expects the Windows npm package under `%ProgramFiles%\nodejs` or `%APPDATA%\npm`. API-key login is unsupported. |
 | Python | The host expects Python 3.12 at `C:\Python312\python.exe` on a standard system drive. It checks this even for tasks without shell access. |
-| Tools | Use Chrome and Python Playwright for the browser fixture, pypdf for PDFs and certifi for additional CA certificates. Shell-enabled roles need PowerShell 7 and a working Codex Windows sandbox. |
+| Tools | Use pypdf for PDFs and certifi for additional CA certificates. HTML extraction uses Python's HTMLParser. Only the UI test needs Playwright and Chrome. Shell-enabled roles need PowerShell 7 and a working Codex Windows sandbox. |
 | BB Memory | Publishing project decisions uses the desktop installation under `%LOCALAPPDATA%\Programs\bb`. Other installation layouts may need changes in [host.ts](host.ts). |
 
 To install the Python packages in the interpreter used by the plugin, run
@@ -71,11 +71,21 @@ To install the Python packages in the interpreter used by the plugin, run
 
 ### First run
 
+With the plugin installed and running, type **Включи оркестратор** in a Codex conversation with a workspace. You can include a task in the same message, e.g. **Включи оркестратор и проверь расчёты**. Activation alone creates no card. Enabling the queue can start existing work and consume quota. It keeps the current limits, respects a pause and leaves another conversation's active board alone. The conversation still checks its connection with `status`.
+
+To configure the board before starting, use the panel.
+
 1. Open **Оркестратор** above a Codex conversation. The queue starts off.
 2. Open **Настройки** (Settings). Set a finite call budget and review tool permissions before enabling the queue. Zero means no numeric cap. Disable shell and web access if the task does not need them.
 3. In **Канбан → Добавить задачу** (Board → Add task), enter a task, expected file and review requirements. For the example above, use `A=17, B=23, B=23, C=41` and ask for the total and CSV by unique ID.
 4. Choose **Включить** (Enable) to start scheduling. **Подключить диалог** (Connect conversation) checks the conversation separately. Sending a connection probe uses a model turn.
 5. Inspect **Агенты** (Agents) for assignments and tool records. Open the completed card to inspect the accepted version. **Пауза** (Pause) prevents new launches. Stop a task to cancel work already running.
+
+### Parallel cards
+
+Each board defaults to three active cards and six workers across those cards. One Astra coordinator chooses ready work and reviews finished groups while workers run. Each call counts toward the board budget. Only workers occupy worker slots. A card awaiting a user response, a delayed retry or a BB handoff releases its slot. Workspace handoffs run one at a time. Use **Настройки → Ограничения** to adjust the limits. Set cards to 1 for serial scheduling. A saved worker limit of 0 still means unlimited workers. Lower limits apply to new launches and leave running calls alone.
+
+Use **Начать** to mark dependencies, especially for changes to the same files. A dependent card waits for an accepted, current predecessor. Each review uses its own card ID and revision. Resuming a board does not repeat attempts with an uncertain outcome.
 
 ## Data, cost and review
 
@@ -95,7 +105,7 @@ npm test
 bb plugin build .
 ```
 
-The standard suite uses simulated model responses. Optional offline checks include `node --experimental-strip-types tests/cold.mjs` for process recovery, `node --experimental-strip-types tests/endurance.mjs` for a longer queue, `python tests/connection_ui.py` for the built panel in Chrome and `python tests/tools.py` for local tools on Windows with the standard system-wide Codex installation. The UI test uses simulated BB calls. The recovery test restarts processes and simulates elapsed time.
+The standard suite uses simulated model responses. Run `python tests/browse.py` to exercise static document extraction with eight workers. Other offline checks include `node --experimental-strip-types tests/cold.mjs` for process recovery, `node --experimental-strip-types tests/endurance.mjs` for a longer queue, `python tests/connection_ui.py` for the built panel in Chrome and `python tests/tools.py` for local tools on Windows with the standard system-wide Codex installation. The UI test uses simulated BB calls. The recovery test restarts processes and simulates elapsed time.
 
 `tests/autonomy.mjs` and `tests/stage17.mjs` require explicit `--live` and spend real quota. They are excluded from the standard suite.
 

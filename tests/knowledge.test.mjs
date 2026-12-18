@@ -26,7 +26,6 @@ test("1000 records: relevant newest and older entries are previewed across roles
  s.memory[999].text="MICA Вектор новая редакция"
  act(s,"guide",{text:"inspect context"})
  act(s,"add",{text:"Вектор MICA"})
- s.active="01"
  for(const profile of ["analyst","scientist","researcher","critic","reader","developer","owner"]){
   const j={profile,owner:profile==="owner",task:"01",brief:"MICA",independent:profile==="critic"}
   const entries=retrieval(s,j,knowledge(s,j,[],[]))

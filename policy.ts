@@ -6,7 +6,7 @@ import type {item,limits,runResult} from "./contract.ts"
 export type Entry=z.infer<typeof item>
 export type Bounds=z.infer<typeof limits>
 export type Report=z.infer<typeof runResult>
-export const defaults:Bounds={calls:0,parallel:0,until:0,web:true,shell:true,projectFiles:false}
+export const defaults:Bounds={calls:0,cards:3,parallel:6,until:0,web:true,shell:true,projectFiles:false}
 export const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex")
 export const memoryName=(s:State,id:string)=>"orc-"+digest(s.key).slice(0,14)+"-"+digest(id).slice(0,22)
 const row=z.object({id:z.string(),scope:z.string(),projectId:z.string().nullable(),name:z.string(),details:z.string(),version:z.number(),updatedAt:z.number(),sourceThreadId:z.string().nullable().optional()})

@@ -25,12 +25,12 @@ async function handle(name,args){
  assert.equal(name,"infer")
  count++
  const s=current(),j=s.calls.find(j=>j.id===args.id)
- const task=s.tasks.find(t=>t.id===s.active)||s.tasks.find(t=>t.status==="backlog")
+ const task=s.tasks.find(t=>t.id===j.task)||s.tasks.find(t=>t.status==="backlog")
  const taskId=task.id
  await delay(65)
  let response
  if(j.owner){
-   const reviewing=!!s.active
+   const reviewing=!!j.task
    const files=reviewing?[{name:"result.json",format:"json",content:JSON.stringify({sum:Number(taskId)*3})}]:[]
    response=result({taskId,action:task.draft?"accept":reviewing?"verify":"delegate",summary:task.draft?"@"+task.draft.seal.hash:"case "+taskId,files:task.draft?[]:files,agents:reviewing?[]:agents,ideas:[],memory:"decision "+taskId,options:[]})
  }else{

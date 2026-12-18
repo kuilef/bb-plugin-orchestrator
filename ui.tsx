@@ -38,17 +38,17 @@ function Entry({submit,hint,button,detail=false,disabled=false,tasks=[]}:{tasks?
  </form>
 }
 const kinds={auto:"Решает Astra",independent:"Независимый критик",code:"Разработка и тесты",analysis:"Алгоритм и расчёты",research:"Исследование рынка",science:"Научные статьи"}
-const initial={parallel:0,calls:0,until:0,web:true,shell:true,projectFiles:false}
+const initial={cards:3,parallel:6,calls:0,until:0,web:true,shell:true,projectFiles:false}
 function Settings({s,act,busy}:{s:State,act:Act,busy:boolean}){
- const [v,set]=useState(s.bounds||initial)
+ const [v,set]=useState({...initial,...s.bounds})
  const tz=v.until?new Date(v.until).getTimezoneOffset()*60_000:0
  return <section className="orc-box"><h2>Права исполнителей</h2>
  <p>Все роли читают память. Профиль назначает Astra. Снять разрешение можно для всего проекта.</p>
  {([["web","Веб-поиск и чтение публичных HTTPS-страниц","Исследователь, научный исследователь, критик"],["shell","PowerShell и Python в папке попытки","Разработчик, аналитик, критик"],["projectFiles","Инструмент чтения текстовых файлов проекта","Все исполнители со специальной ролью. Включайте для папок без секретов."]] as const).map(([key,title,sub])=><label className="orc-grant" key={key}>
  <input type="checkbox" checked={v[key]} onChange={e=>set({...v,[key]:e.target.checked})}/><span>{title}<br/><small>{sub}</small></span></label>)}
  <small>Терминал использует отдельную рабочую папку. Стандартный профиль Codex допускает чтение других доступных файлов Windows. Отключите терминал, если этого доступа быть не должно.</small>
- <h2>Ограничения</h2><small>Учтено {s.spent} запусков. Ноль снимает числовое ограничение. Срок останавливает новые запуски.</small>
- <div className="orc-options">{(["calls","parallel"] as const).map(k=><label key={k}>{k==="calls"?"Всего вызовов с начала":"Одновременно"}<input type="number" min={0} value={v[k]} onChange={e=>set({...v,[k]:Math.max(0,Math.floor(Number(e.target.value)))})}/></label>)}
+ <h2>Ограничения</h2><small>Учтено {s.spent} запусков. На доске один координатор. Он не занимает место исполнителя. Для вызовов и исполнителей ноль снимает ограничение. Срок останавливает новые запуски.</small>
+ <div className="orc-options">{(["calls","cards","parallel"] as const).map(k=><label key={k}>{k==="calls"?"Всего вызовов с начала":k==="cards"?"Активных карточек":"Исполнителей на доске"}<input type="number" min={k==="cards"?1:0} value={v[k]} onChange={e=>set({...v,[k]:Math.max(k==="cards"?1:0,Math.floor(Number(e.target.value)))})}/></label>)}
  <label>Срок по местному времени<input type="datetime-local" value={v.until?new Date(v.until-tz).toISOString().slice(0,16):""} onChange={e=>set({...v,until:Date.parse(e.target.value)||0})}/></label></div>
  <button className="orc-primary" disabled={busy} onClick={()=>void act("configure","","","",{limits:v}).catch(()=>{})}>Сохранить настройки</button>
  </section>
@@ -182,7 +182,7 @@ export function Dashboard({data,act,busy,openChat,swap,startLab,load,owner,offli
  const backlog=s.tasks.filter(t=>t.status==="backlog")
  const accepted=s.tasks.filter(t=>t.status==="done")
  const g=graph(s),waiting=g.waiting
- const focus=s.tasks.find(t=>t.id===sel)??waiting[0]??s.tasks.find(t=>t.id===s.active)??s.tasks.at(-1)
+ const focus=s.tasks.find(t=>t.id===sel)??waiting[0]??s.tasks.find(t=>t.status==="work")??s.tasks.at(-1)
  const question=choices(s).find(d=>d.task===focus?.id&&d.state==="open")
  const calls=(t:Task)=>s.calls.filter(j=>j.task===t.id)
  const click=(...a:Parameters<Act>)=>()=>{void act(...a).catch(()=>{})}
@@ -198,7 +198,7 @@ export function Dashboard({data,act,busy,openChat,swap,startLab,load,owner,offli
  return <div className="orc-shell"><div className="orc-inner">
  <header><div><small>{s.demo?"ТЕСТ · ОТДЕЛЬНАЯ ОЧЕРЕДЬ":"ORCHESTRATOR · "+s.project}</small><h1>{s.name}</h1>
  <span className={"orc-mode "+(s.mode==="on"&&!s.demo&&(offline||!data.connection?.connected)?"pending":s.mode)}>{s.mode==="off"?"Выключен":s.mode==="paused"?"Пауза":s.hold?"Остановлен":active.length?"Идёт работа":"Очередь включена"}</span>
- <small> · Активных вызовов {active.length} · В бэклоге {backlog.length} · Готово {accepted.length}</small></div>
+ <small> · Карточек в работе {s.tasks.filter(t=>t.status==="work").length}/{s.demo?1:s.bounds?.cards??initial.cards} · Исполнителей {active.filter(j=>!j.owner).length}/{(s.bounds?.parallel??initial.parallel)||"∞"} · Активных вызовов {active.length} · В бэклоге {backlog.length} · Готово {accepted.length}</small></div>
  <div className="orc-actions"><button onClick={openChat}>Диалог</button>
  {s.mode==="off"&&!s.demo?<button className="orc-primary" disabled={busy} onClick={click("enable")}>Включить</button>:s.mode!=="off"&&<>
  <button disabled={busy} onClick={click(s.mode==="paused"||s.hold?"resume":"pause")}>{s.mode==="paused"||s.hold?"Продолжить":"Пауза"}</button>
@@ -272,7 +272,7 @@ export function Dashboard({data,act,busy,openChat,swap,startLab,load,owner,offli
  {accepted.map(t=><section className="orc-box" key={t.id}><button onClick={()=>openTask(t.id)}>№ {t.id} · {t.title}</button>{t.outdated&&<p className="orc-alert">{t.outdated}. Результат требует пересмотра.</p>}<p>{t.result}</p><Files task={t}/></section>)}</>}
  {tab==="Журнал"&&<><p>Запусков из очереди · {s.spent} · токены на входе {s.calls.reduce((a,b)=>a+(b.input||0),0)} · на выходе {s.calls.reduce((a,b)=>a+(b.output||0),0)}</p>
  {s.tasks.filter(t=>t.status==="stopped").map(t=><button key={t.id} onClick={()=>openTask(t.id)}>Отменена № {t.id} · {t.title}</button>)}{!s.events.length&&<p>Событий пока нет</p>}{[...s.events].reverse().map((e,i)=><div key={i} className="orc-line"><small>{date(e.at)} {e.task&&" · № "+e.task}</small><span>{e.text}</span></div>)}</>}
- {tab==="Настройки"&&<><h2>Выполнение</h2><p>Только ChatGPT / Codex · координатор выбирается из семейства Astra. Если квота исчерпана, очередь ждёт обновления. По умолчанию числовые ограничения отключены.</p>
+ {tab==="Настройки"&&<><h2>Выполнение</h2><p>Только ChatGPT / Codex · координатор выбирается из семейства Astra. Если квота исчерпана, очередь ждёт обновления. Независимые карточки выполняются параллельно. Зависимые ждут принятого результата.</p>
  {!s.demo&&<><Settings key={JSON.stringify(s.bounds)} s={s} busy={busy} act={act}/><button onClick={startLab}>Стенд инструментов</button><h2>Автономность</h2></>}
  <label><input type="checkbox" checked={s.auto} disabled={busy||s.demo} onChange={click("auto")}/> Автоматически ставить следующие задачи</label>
  <p className="orc-empty">{s.auto?"Продолжение активно и может расходовать квоту до паузы.":"После завершения идеи остаются на вкладке «Обзор» до вашего решения."}</p>
