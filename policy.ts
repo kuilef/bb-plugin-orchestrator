@@ -29,7 +29,18 @@ export function knowledge(s:State,j:Call,shared:Note[],external:Entry[]):Entry[]
   const list:Entry[]=[...shared.map(bound),...s.memory.filter(n=>!n.bbId&&!n.contested&&!invalid.has(n.source)).map(bound),...external.filter(e=>!invalid.has(e.source.split(" · ")[0]))]
  if(s.guide)list.unshift({id:"guide",name:"Руководство",source:"Проект",at:s.guideAt||0,version:(s.history?.length||0)+1,text:s.guide})
  const task=s.tasks.find(t=>t.id===j.task)
- if(j.checkId&&task?.draft?.seal.hash===j.checkId)list.unshift({id:"proof-"+j.checkId,name:"Версия для сверки",source:"Итог для проверки",at:task.draft.at,version:1,text:JSON.stringify(task.draft)})
+ if(j.checkId&&task?.draft?.seal.hash===j.checkId){
+   const plan=j.reviewPlan
+   const review=plan&&{required:plan.required,carried:plan.carried.map(r=>r.id),added:plan.added,removed:plan.removed,changed:plan.changed,affected:plan.affected,reason:plan.reason}
+   const cited=new Set(task.draft.seal.claims.flatMap(c=>c.sources))
+   const versions=new Map<string,{sha256:string;fetchedAt:number}>()
+   for(const a of s.calls)if(task.draft.seal.authors.includes(a.id)||task.draft.seal.critics.includes(a.id)){
+     for(const r of a.reads||[])if(r.stored&&cited.has(r.url)&&r.fetchedAt>(versions.get(r.url)?.fetchedAt||0))
+       versions.set(r.url,{sha256:r.sha256,fetchedAt:r.fetchedAt})
+   }
+   list.unshift({id:"proof-"+j.checkId,name:"Версия для сверки",source:"Итог для проверки",at:task.draft.at,version:1,
+    text:JSON.stringify({review,versions:Object.fromEntries(versions),...task.draft})})
+ }
  if(task?.maintenance)for(const n of s.memory.filter(x=>x.contested))list.unshift({...bound(n),source:"Противоречие · "+n.source})
  if(!j.owner&&!j.independent&&task)for(const a of s.calls.filter(a=>!a.owner&&a.id!==j.id&&a.task===task.id&&a.answer?.status==="result"&&(a.revision||0)===(task.revision||0)))list.push({id:"report-"+a.id,name:a.role,source:"Предварительный отчёт № "+task.id,version:1,at:a.end||0,text:JSON.stringify(a.answer)})
  if(j.profile==="critic"&&task?.quality==="code"){
@@ -53,7 +64,8 @@ export function capabilities(s:State,j:Call,root:string){
  const web=enabled&&!s.demo&&opts.web&&["scientist","researcher","critic"].includes(profile)
  const shell=enabled&&opts.shell&&["analyst","developer","critic"].includes(profile)
  const project=enabled&&!s.demo&&opts.projectFiles&&profile!=="reader"?root:""
- return {id:j.id,profile,web,shell,project,fixture:s.lab!==undefined}
+ const library=web?digest([s.project,s.project==="proj_personal"?s.key:""]):undefined
+ return {id:j.id,profile,web,shell,project,library,fixture:s.lab!==undefined}
 }
 export function checkBounds(s:State,count=1){
  const b=s.bounds||defaults

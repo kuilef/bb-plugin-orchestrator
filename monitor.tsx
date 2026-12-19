@@ -1,6 +1,6 @@
 import {useState} from "react"
 import type {State,Task,Change} from "./engine"
-import {choices,graph,signals,scorecard,minimum,causes} from "./insights"
+import {libraryStats,choices,graph,signals,scorecard,minimum,causes} from "./insights"
 import type {Seal} from "./proof"
 type Props={s:State;open:(id:string)=>void;busy:boolean;act:(action:Change["action"],target:string,text:string,note?:string)=>Promise<void>}
 const fmt=(at:number)=>new Date(at).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})
@@ -63,11 +63,19 @@ export function Performance({s}:{s:State}){
  const rows=scorecard(s)
  const [kind,set]=useState("")
  const fmt=(n:number)=>n.toLocaleString("ru-RU")
+ const lib=libraryStats(s,kind)
  const view=rows.filter(r=>!kind||r.kind===kind)
  return <section>
   <div className="orc-line"><h2>Эффективность моделей</h2>
   <select aria-label="Тип задачи" value={kind} onChange={e=>set(e.target.value)}><option value="">Все типы задач</option>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
   <small>По одной доске. Одна задача может включать несколько моделей. Astra получает статистику исполнителей от {minimum} завершённых задач в группе.</small>
+  <article className="orc-box">
+   <div className="orc-line"><b>Библиотека источников</b><small>{fmt(lib.total)} чтений · {fmt(lib.repeats)} повторных</small></div>
+   {lib.total?<><div className="orc-stats">
+    <div><b>{fmt(lib.network)}</b><small>Загрузки</small></div><div><b>{fmt(lib.refresh)}</b><small>Обновления</small></div>
+    <div><b>{fmt(lib.cache)}</b><small>Из кэша</small></div><div><b>{fmt(lib.snapshot)}</b><small>Из снимков</small></div>
+   </div><small>Без сети выполнено {fmt(lib.saved)} чтений ({lib.percent}%). Страницы одного PDF считаются одним адресом. Учтены успешные чтения с журналом библиотеки.</small></>:<p className="orc-empty">Показатели появятся после первого чтения через библиотеку.</p>}
+  </article>
   {!view.length&&<p className="orc-empty">После первых запусков здесь появятся показатели по моделям и ролям.</p>}
   {view.map(r=><article key={[r.kind,r.model,r.role,r.effort].join("/")} className="orc-box">
     <div className="orc-line"><div><b>{roleNames[r.role]} · {kinds[r.kind]}</b><br/><small>{r.model} · {r.effort} · {r.runs} выз.</small></div>
@@ -88,7 +96,15 @@ function Proof({proof:p}:{proof:Seal}){
  <p>SHA-256 · {p.hash}</p><p>Входные данные · {p.inputs}</p>
  {p.files.map(f=><p key={f.name}>{f.name} · {f.sha256}</p>)}
  <small>Авторы · {p.authors.join(", ")||"координатор"}<br/>Независимые проверки · {p.critics.join(", ")||"—"}<br/>Проверка версии · {p.verifier||"—"}</small>
- {p.claims.map((q,i)=><div key={i}><p>{q.text}</p>{q.sources.map((x,k)=><p key={k}><small>{x}</small></p>)}</div>)}
+ {p.claims.map((q,i)=>{
+   const verified=p.confirmations?.find(r=>r.id===q.id)
+   return <div key={i}><p>{q.id&&<b>{q.id} · </b>}{q.text}</p>
+   {!!q.dependsOn?.length&&<small>Зависит от {q.dependsOn.join(", ")}</small>}
+   {verified&&<details><summary>{verified.checker===p.verifier?"Проверено заново":"Подтверждено ранее"} · {fmt(verified.checkedAt)}</summary>
+   <small>Проверяющий · {verified.checker}<br/>Версия · {verified.version}</small>
+   {verified.evidence.map((r,k)=><p key={k}><small>{r.url} · {fmt(r.fetchedAt)}<br/>{r.sha256}</small></p>)}</details>}
+   {q.sources.map((x,k)=><p key={k}><small>{x}</small></p>)}</div>
+ })}
  </details>
 }
 export function History({s,t,busy,act,open}:Props&{t:Task}){

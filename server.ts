@@ -268,7 +268,7 @@ export default function plugin(bb:BbPluginApi){
         const job=s.calls.find(c=>c.id===id)!
         const attempt=staged.calls.find(c=>c.id===id)!
         job.task=attempt.task;job.revision=attempt.revision;job.dispute=attempt.dispute
-        job.input=result.input;job.output=result.output;job.audit=result.audit
+        job.input=result.input;job.output=result.output;job.audit=result.audit;job.reads=result.reads
         const t=s.tasks.find(t=>t.id===job.task)
         const problem=message(e)
         if(t&&job.dispute)t.dispute=job.dispute

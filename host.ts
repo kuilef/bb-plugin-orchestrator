@@ -75,7 +75,7 @@ async function infer(req:Req,root:string,signal:AbortSignal){
  await writeFile(format,JSON.stringify(schema))
  await writeFile(script,toolsPython)
  await writeFile(join(root,"access.json"),JSON.stringify({entries:req.entries,web:req.web,shell:req.shell,project:req.project,
-   fixture:req.fixture,codex:bin,pwsh}))
+   library:req.web?req.library:undefined,fixture:req.fixture,codex:bin,pwsh}))
  // Explicit role grants for this one generated, credential-free server and this call only.
  const allowed=["memory_search","memory_get",...(req.shell?["shell","python",...(req.profile==="critic"?["test_module"]:[])]:[]),
    ...(req.project?["project_read"]:[]),...(req.fixture||req.web?["browse"]:[])]
@@ -101,7 +101,9 @@ async function infer(req:Req,root:string,signal:AbortSignal){
  const path=join(root,"audit.jsonl")
  if(await exists(path))for(const line of (await readFile(path,"utf8")).split(/\r?\n/))if(line)audit.push(JSON.parse(line))
  const value=await readFile(file,"utf8")
- const response={value,input,output,audit}
+ const log=join(root,"reads.jsonl")
+ const reads=await exists(log)?(await readFile(log,"utf8")).split(/\r?\n/).filter(Boolean).map(row=>JSON.parse(row)):undefined
+ const response=runResult.parse({value,input,output,audit,reads})
  const consulted=JSON.parse(value).memoryUsed
  const seen=req.entries.slice(0,6).filter(e=>Array.isArray(consulted)&&consulted.includes(e.id))
  if(seen.length)audit.push("ok memory_receipt "+seen.map(e=>e.id).join(" "))

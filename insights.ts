@@ -1,5 +1,19 @@
 // Pure projections of a single board. Used in both the service and the BB panel.
 import type {State,Task,Call} from "./engine.ts"
+export function libraryStats(s:State,kind=""){
+ const ids=new Set(s.tasks.filter(t=>!kind||(t.quality||"auto")===kind).map(t=>t.id))
+ const counts={network:0,refresh:0,cache:0,snapshot:0}
+ const urls=new Set<string>()
+ let total=0
+ for(const job of s.calls){
+   if(!ids.has(job.task))continue
+   for(const r of job.reads||[]){
+     counts[r.source]++;total++;urls.add(r.url.split("#")[0])
+   }
+ }
+ const saved=counts.cache+counts.snapshot
+ return {...counts,total,saved,repeats:total-urls.size,percent:total?Math.round(100*saved/total):0}
+}
 export type Choice={id:string;task:string;question:string;options:string[];asked:number;state:"open"|"answered"|"withdrawn"|"revised";answer?:string;reason?:string;closed?:number;noteId?:string;previous?:string}
 export type Cause="transient"|"quota"|"context"|"permission"|"account"|"unknown"|"evidence"|"uncertain"|"repeat"|"timeout"
 export const causes:Record<Cause,string>={transient:"Временный сбой",quota:"Квота",context:"Переполнен контекст",permission:"Нет доступа",account:"Проверить вход",unknown:"Нужна диагностика",evidence:"Не хватает доказательств",uncertain:"Исход неизвестен",repeat:"Повтор ошибки",timeout:"Истёк срок попытки"}

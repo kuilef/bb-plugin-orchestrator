@@ -30,7 +30,7 @@ documents = {
 stub = """
 def fetch(url):
     mime, body = docs[url]
-    return url, body, mime
+    return url, body.encode(), mime, "utf-8", ""
 """
 
 def worker(number):

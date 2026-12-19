@@ -14,10 +14,12 @@ export const specialist = z.object({
 export const file = z.object({name:z.string(),format:z.enum(["md","txt","csv","json","py","js","ts","css","html","sql"]),content:z.string()})
 export const kinds=z.enum(["decision","fact","hypothesis","evidence","paper","component","negative","question","lesson","method","error"])
 export const recordSchema=z.object({kind:kinds,key:z.string(),text:z.string(),source:z.string(),replaces:z.array(z.string())})
+const claim=z.object({text:z.string(),sources:z.array(z.string())})
+const linkedClaim=claim.extend({id:z.string(),dependsOn:z.array(z.string())})
 const extra={
   knowledge:z.array(recordSchema),
   subtasks:z.array(z.object({title:z.string(),note:z.string(),quality})),
-  claims:z.array(z.object({text:z.string(),sources:z.array(z.string())})),
+  claims:z.array(linkedClaim),reviewBasis:z.string(),
   dispute:z.string(),resolution:z.string(),maintenance:z.boolean(),goalReached:z.boolean()
 }
 const core=z.object({
@@ -26,16 +28,22 @@ const core=z.object({
   options:z.array(z.string()), files:z.array(file), memory:z.string(), ideas:z.array(z.string())
 })
 export const liveDecision=core.extend({...extra,memoryUsed:z.array(z.string())})
-export const decision=core.merge(z.object(extra).partial())
+export const decision=core.merge(z.object({...extra,claims:z.array(claim.extend({id:z.string().optional(),dependsOn:z.array(z.string()).optional()}))}).partial())
 export const answer = z.object({
   status:z.enum(["result","request","blocked"]), summary:z.string(),
-  checks:z.array(z.string()), limits:z.string(), files:z.array(file),objection:z.string().optional()
+  confirmed:z.array(z.string()).optional(),checks:z.array(z.string()), limits:z.string(), files:z.array(file),objection:z.string().optional()
 })
-export const liveAnswer=answer.extend({objection:z.string(),memoryUsed:z.array(z.string())})
+export const liveAnswer=answer.extend({confirmed:z.array(z.string()),objection:z.string(),memoryUsed:z.array(z.string())})
 export const item=z.object({id:z.string(),name:z.string(),text:z.string(),source:z.string(),version:z.number(),at:z.number()})
-export const runResult=z.object({value:z.string(),input:z.number(),output:z.number(),audit:z.array(z.string()).optional()})
+export const documentRead=z.object({
+ url:z.string().max(2000),requestedUrl:z.string().max(1500),sha256:z.string().regex(/^[0-9a-f]{64}$/),
+ source:z.enum(["network","refresh","cache","snapshot"]),stored:z.boolean(),
+ fetchedAt:z.number().int().nonnegative(),expiresAt:z.number().int().nonnegative()
+})
+export type DocumentRead=z.infer<typeof documentRead>
+export const runResult=z.object({reads:z.array(documentRead).optional(),value:z.string(),input:z.number(),output:z.number(),audit:z.array(z.string()).optional()})
 export const execution=z.object({
- id:z.string().uuid(),profile,web:z.boolean(),shell:z.boolean(),project:z.string(),entries:z.array(item),fixture:z.boolean(),
+ id:z.string().uuid(),library:z.string().regex(/^[0-9a-f]{64}$/).optional(),profile,web:z.boolean(),shell:z.boolean(),project:z.string(),entries:z.array(item),fixture:z.boolean(),
  prompt:z.string(),model:z.string().regex(/^gpt-[a-z0-9.-]+$/),effort:z.enum(["low","medium","high","xhigh"]),coordinator:z.boolean()
 })
 export const hostContract=defineRpcContract({

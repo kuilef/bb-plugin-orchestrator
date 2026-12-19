@@ -4,7 +4,7 @@
 
 Give a task to one Codex conversation in [BB](https://github.com/get-bb/bb). The coordinator can answer directly, assign work in parallel, ask for an independent check or bring a decision back to you. The board keeps the assignments, evidence and accepted files together.
 
-**Version 0.6.0** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
+**Version 0.7.0** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
 
 ## A worked example
 
@@ -94,6 +94,16 @@ Use **Начать** to mark dependencies, especially for changes to the same fi
 * Project reading and handoff to the original conversation are separate permissions. Shell commands may read files outside the project even when project reading is disabled. Keep shell access off for untrusted tasks.
 * An independent review can check a saved version and its evidence. Inspect important outputs yourself. If an attempt was interrupted after a possible external action, check the outcome before retrying.
 
+## Source library and review of revisions
+
+Workers can share public documents across tasks on the same project and host. Personal workspace boards have separate libraries. The library keeps the original bytes, extracted text, URL, retrieval time and SHA-256 in local SQLite storage. Old versions remain on disk after freshness expires. Keep private URLs and credentials out of research tasks.
+
+* `browse` uses a fresh copy by default. Concurrent readers share a download, including requests for different pages of one PDF.
+* Use `mode=refresh` for current data. Use `mode=snapshot` with the saved SHA-256 in `version` to read that exact copy offline.
+* The **Эффективность** panel breaks down successful reads by downloads, refreshes, cache hits and snapshots. These counts exclude web searches.
+
+For research and science tasks, a critic can confirm individual claims even when the report needs corrections. The next review revisits changed claims, their dependents and claims with expired or superseded evidence. Changes to the method, input data or main conclusion trigger a full review. A critic still reads the complete revision and must approve its exact hash before acceptance.
+
 ## Development
 
 Use Node.js 24 and the BB CLI. The locked SQLite test dependency ships prebuilt binaries. Install with lifecycle scripts disabled.
@@ -105,7 +115,7 @@ npm test
 bb plugin build .
 ```
 
-The standard suite uses simulated model responses. Run `python tests/browse.py` to exercise static document extraction with eight workers. Other offline checks include `node --experimental-strip-types tests/cold.mjs` for process recovery, `node --experimental-strip-types tests/endurance.mjs` for a longer queue, `python tests/connection_ui.py` for the built panel in Chrome and `python tests/tools.py` for local tools on Windows with the standard system-wide Codex installation. The UI test uses simulated BB calls. The recovery test restarts processes and simulates elapsed time.
+The standard suite uses simulated model responses. Run `python tests/browse.py` to exercise static document extraction with eight workers. Run `python -I tests/library.py` on Windows to check concurrent reads, expiry, snapshots and isolation with a simulated source. Other offline checks include `node --experimental-strip-types tests/cold.mjs` for process recovery, `node --experimental-strip-types tests/endurance.mjs` for a longer queue, `python tests/connection_ui.py` for the built panel in Chrome and `python tests/tools.py` for local tools on Windows with the standard system-wide Codex installation. The UI test uses simulated BB calls. The recovery test restarts processes and simulates elapsed time.
 
 `tests/autonomy.mjs` and `tests/stage17.mjs` require explicit `--live` and spend real quota. They are excluded from the standard suite.
 

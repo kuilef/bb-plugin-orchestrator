@@ -134,7 +134,9 @@ function Agent({j}:{j:Call}){
  {j.answer?.files.map((f,i)=><details key={i}><summary>Черновик · {f.name}</summary><pre>{f.content}</pre></details>)}
  {!!j.contextIds?.length&&<p>Подобрано перед запуском · {j.contextIds.join(", ")}</p>}
  {j.answer?.objection&&<p>Возражение · {j.answer.objection}</p>}
+ {j.reviewPlan&&<p>Нужно проверить · {j.reviewPlan.required.length}　 Подтверждено ранее · {j.reviewPlan.carried.length}　 Зависимых · {j.reviewPlan.affected.length}{j.reviewPlan.reason&&" · "+j.reviewPlan.reason}</p>}
  {j.profile&&<p>Профиль · {j.profile}</p>}
+ {!!j.reads?.length&&<details><summary>Чтение документов · {j.reads.length}</summary>{j.reads.map((r,i)=><p key={i}><small>{{network:"Загрузка",refresh:"Обновление",cache:"Кэш",snapshot:"Снимок"}[r.source]} · получено {date(r.fetchedAt)} · {r.url}<br/>SHA-256 · {r.sha256}</small></p>)}</details>}
  {j.audit?.map((e,i)=><p key={i}><small>{e}</small></p>)}
  {j.input!==undefined&&<small>Токены · {j.input} вход · {j.output} выход</small>}
  </details>

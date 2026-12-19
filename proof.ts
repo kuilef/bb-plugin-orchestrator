@@ -1,11 +1,12 @@
+import {planReview,sameSource,type Confirmation} from "./claim-review.ts"
 import {createHash} from "node:crypto"
 import type {z} from "zod"
 import type {decision} from "./contract.ts"
 import type {Call,State,Task} from "./engine.ts"
 import {digest,EvidenceMissing} from "./policy.ts"
 type Decision=z.infer<typeof decision>
-type Payload=Pick<Decision,"files"|"summary"|"knowledge"|"memory"|"resolution"|"claims">
-export type Seal={hash:string;inputs:string;files:{name:string;sha256:string}[];authors:string[];critics:string[];sources:string[];claims:NonNullable<Decision["claims"]>;verifier?:string;mode:"reviewed"|"matched"|"recorded"}
+type Payload=Pick<Decision,"files"|"summary"|"knowledge"|"memory"|"resolution"|"claims"|"reviewBasis">
+export type Seal={confirmations?:Confirmation[];hash:string;inputs:string;files:{name:string;sha256:string}[];authors:string[];critics:string[];sources:string[];claims:NonNullable<Decision["claims"]>;verifier?:string;mode:"reviewed"|"matched"|"recorded"}
 export type Draft={payload:Payload;seal:Seal;at:number}
 const sha=(content:string)=>createHash("sha256").update(content,"utf8").digest("hex")
 const clean=(url:string)=>url.split("#")[0]
@@ -23,13 +24,13 @@ export function snapshot(s:State,t:Task,d:Decision,jobs:Call[]):Draft{
  const authors=ok.filter(j=>!j.independent).map(j=>j.id)
  const critics=ok.filter(j=>j.independent&&j.answer?.checks.some(x=>x.trim())).map(j=>j.id)
  const files=d.files.map(f=>({name:f.name,sha256:sha(f.content)}))
- const payload={summary:d.summary,files:d.files,memory:d.memory,knowledge:d.knowledge||[],resolution:d.resolution||"",claims:d.claims||[]}
+ const payload={summary:d.summary,files:d.files,memory:d.memory,knowledge:d.knowledge||[],resolution:d.resolution||"",claims:d.claims||[],reviewBasis:d.reviewBasis}
  const consulted=new Set(ok.flatMap(j=>[...(j.contextIds||[]),...(j.audit||[]).filter(x=>/^ok memory_(get|receipt) /.test(x)).flatMap(x=>x.split(" ").slice(2))]))
  const refs=s.memory.filter(n=>consulted.has(n.id)||n.bbId&&consulted.has(n.bbId)).map(n=>[n.id,n.version,n.removed,n.cache?.version,n.contested])
  const parents=new Set([t.after,...(t.dependencies||[])])
  const inputs=digest({id:t.id,revision:t.revision||0,title:t.title,note:t.note,quality:t.quality,requires:t.requires,replies:t.replies,guide:s.guide,
     refs,previous:s.tasks.filter(k=>parents.has(k.id)).map(k=>[k.id,k.proof?.hash||digest([k.result,k.files])]),
-    reports:ok.map(j=>[j.id,j.answer,j.audit,j.contextHash]),decisions:s.decisions?.filter(c=>c.task===t.id&&c.state==="answered")})
+    reports:ok.map(j=>j.reads?.length?[j.id,j.answer,j.audit,j.contextHash,j.reads]:[j.id,j.answer,j.audit,j.contextHash]),decisions:s.decisions?.filter(c=>c.task===t.id&&c.state==="answered")})
  return {at:Date.now(),payload,seal:{hash:digest({inputs,payload}),inputs,authors,critics,files,sources,claims:payload.claims,mode:"recorded"}}
 }
 export function validateSources(t:Task,draft:Draft){
@@ -68,8 +69,22 @@ export function seal(s:State,t:Task,d:Decision,jobs:Call[],checks:Call[]){
        throw new EvidenceMissing("Нет подтверждения критика на эту версию. Устрани замечания и повтори verify.")
    if(["analysis","code"].includes(t.quality||"")&&!checker.audit.some(x=>/^ok (python|shell|test_module)\b/.test(x)))
      throw new EvidenceMissing("Проверка версии требует выполнения кода или расчёта.")
-   if(["science","research"].includes(t.quality||"")&&proof.claims.some(c=>!c.sources.some(u=>checker.audit!.some(e=>e.startsWith("ok browse ")&&(u.includes("#")?e.slice(10)===u:clean(e.slice(10))===u)))))
-     throw new EvidenceMissing("Проверяющий должен открыть хотя бы один источник каждого утверждения.")
+   if(["science","research"].includes(t.quality||"")){
+     // Re-evaluate on acceptance: expiry, refreshed documents and dependent claims can cancel a carry.
+     const previous=checks.slice(0,checks.indexOf(checker)).filter(j=>j.checkId!==checker.checkId).at(-1)
+     const current=planReview(draft,previous,s.calls)
+     const allowed=new Map(current?.carried.map(r=>[r.id,r]))
+     const carried:Confirmation[]=[]
+     for(const c of proof.claims){
+       const opened=c.sources.some(u=>checker.audit!.some(e=>e.startsWith("ok browse ")&&sameSource(u,e.slice(10))))
+       if(opened)continue
+       const saved=c.id&&allowed.get(c.id)
+       if(!saved||!a.checks.includes("SCOPE OK")||!checker.reviewPlan?.carried.some(r=>r.id===saved.id&&r.checker===saved.checker&&r.signature===saved.signature))
+         throw new EvidenceMissing("Тезис "+(c.id||c.text.slice(0,60))+" требует чтения источника. Повтори verify.")
+       carried.push(saved)
+     }
+     proof.confirmations=[...(checker.confirmations||[]).filter(r=>r.checker===checker.id),...carried]
+   }
    proof.mode="reviewed";proof.verifier=checker.id
    return proof
  }
