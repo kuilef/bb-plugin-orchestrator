@@ -96,7 +96,7 @@ export function review(t:Task,jobs:Call[],summary:string,files:Task["files"]=[])
  }
  // One standalone Python module can be verified byte-for-byte, without copying the author's tests.
  if(mode==="code"){
-   const modules=(fs:Task["files"])=>fs.filter(f=>f.format==="py"&&!/^(test_|conftest\.py$)|_test\.py$/i.test(f.name))
+   const modules=(fs:Task["files"])=>fs.filter(f=>f.format==="py"&&!/^(test_|conftest\.py$)|_test\.py$/i.test(f.name.split("/").at(-1)!))
    const author=relevant.filter(j=>!j.independent&&modules(j.answer?.files||[]).length).at(-1)
    const original=modules(author?.answer?.files||[])
    const delivered=modules(files)

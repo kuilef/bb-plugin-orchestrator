@@ -123,7 +123,7 @@ function Files({task}:{task:Task}){
   <small>Память проекта / № {task.id} / {f.name}</small>
   <pre>{f.content}</pre>
   <button onClick={()=>void navigator.clipboard.writeText(f.content)}>Копировать</button>{" "}
-  <button onClick={()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([f.content],{type:"text/plain;charset=utf-8"}));a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}}>Сохранить файл</button>
+  <button onClick={()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([f.content],{type:"text/plain;charset=utf-8"}));a.download=f.name.split("/").at(-1)!;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}}>Сохранить файл</button>
  </details>)}</div>
 }
 function Agent({j}:{j:Call}){

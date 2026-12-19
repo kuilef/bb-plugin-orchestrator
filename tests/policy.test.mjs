@@ -109,6 +109,7 @@ test("Single Python module requires the exact draft and successful independent e
  const critic={status:"success",independent:true,answer:{status:"result",checks:["equal"]},audit:["ok python exit=0"]}
  const approve=files=>review({quality:"code"},[author,critic],"tested",files)
  assert.throws(()=>approve([f]),/test_module/)
+ assert.throws(()=>approve([f,{...f,name:"tests/test_orders.py"}]),/test_module/)
  critic.audit.push("ok test_module "+createHash("sha256").update(f.content).digest("hex"))
  approve([f,{...f,name:"test_orders.py"}])
  assert.throws(()=>approve([{...f,content:f.content.trim()}]),/без изменений/)

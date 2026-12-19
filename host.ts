@@ -5,6 +5,7 @@ import { rm, mkdir, writeFile, readFile, access, rename } from "node:fs/promises
 import { join } from "node:path"
 import { z } from "zod"
 import { toolsPython } from "./tools.ts"
+import { inspectOperations } from "./operations.ts"
 import { hostContract, liveAnswer, liveDecision, type execution, runResult } from "./contract.ts"
 
 async function executable() {
@@ -86,28 +87,33 @@ async function infer(req:Req,root:string,signal:AbortSignal){
     "--sandbox","read-only","--json","--color","never","--model",req.model,...disabled.flatMap(name=>["--disable",name]),
     "-c","approval_policy=\"never\"","-c",mcp,"-c","web_search="+JSON.stringify(req.web?"live":"disabled"),
     "-c","model_reasoning_effort="+JSON.stringify(req.effort),"-c","project_doc_max_bytes=0",
-    "--output-schema",format,"-o",file,"-"],req.prompt,work,signal,{},req.id)
- let input=0,output=0
- const audit:string[]=[]
- for(const line of result.split(/\r?\n/)){
-    if(!line.startsWith("{"))continue
-    const evt=JSON.parse(line)
-    if(evt.type==="turn.completed"){input+=Number(evt.usage?.input_tokens||0);output+=Number(evt.usage?.output_tokens||0)}
-    const t=evt.item?.type
-    if(["command_execution","file_change","collab_tool_call"].includes(t)||
-      (t==="mcp_tool_call"&&evt.item.server!=="orchestrator")||(t==="web_search"&&!req.web))throw Error("Непредусмотренная операция")
-    if(t==="web_search"&&evt.type==="item.completed")audit.push("web_search")
- }
+    "--output-schema",format,"-o",file,"-"],[
+      "Доступны только инструменты MCP orchestrator: "+allowed.join(", ")+(req.web?" и встроенный веб-поиск.":"."),
+      "Прямые команды, редактирование файлов, другие MCP и вызов агентов запрещены. Если нужного инструмента нет, сообщи об ограничении в ответе.",
+      req.prompt
+    ].join("\n"),work,signal,{},req.id)
+ return recordExecution(root,result,req.web,allowed,req.entries)
+}
+
+export async function recordExecution(root:string,result:string,web:boolean,allowed:readonly string[],entries:Req["entries"]){
+ const stats=inspectOperations(result,web,allowed)
+ // A completed attempt rejected by policy has a known outcome. Persist only
+ // safe metadata, never its answer or sources, even across a lost RPC reply.
+ if(stats.rejected)return persist(root,runResult.parse({...stats,value:""}))
+ const {input,output,audit}=stats
  const path=join(root,"audit.jsonl")
  if(await exists(path))for(const line of (await readFile(path,"utf8")).split(/\r?\n/))if(line)audit.push(JSON.parse(line))
- const value=await readFile(file,"utf8")
+ const value=await readFile(join(root,"response.json"),"utf8")
  const log=join(root,"reads.jsonl")
  const reads=await exists(log)?(await readFile(log,"utf8")).split(/\r?\n/).filter(Boolean).map(row=>JSON.parse(row)):undefined
- const response=runResult.parse({value,input,output,audit,reads})
  const consulted=JSON.parse(value).memoryUsed
- const seen=req.entries.slice(0,6).filter(e=>Array.isArray(consulted)&&consulted.includes(e.id))
+ const seen=entries.slice(0,6).filter(e=>Array.isArray(consulted)&&consulted.includes(e.id))
  if(seen.length)audit.push("ok memory_receipt "+seen.map(e=>e.id).join(" "))
- if(req.entries.length&&!seen.length&&!audit.some(a=>/^ok memory_(get|search) /.test(a)))audit.push("missing memory_receipt")
+ if(entries.length&&!seen.length&&!audit.some(a=>/^ok memory_(get|search) /.test(a)))audit.push("missing memory_receipt")
+ return persist(root,runResult.parse({value,input,output,audit,reads}))
+}
+
+async function persist(root:string,response:Result){
  await writeFile(join(root,"result.pending"),JSON.stringify(response))
  await rename(join(root,"result.pending"),join(root,"result.json"))
  return response

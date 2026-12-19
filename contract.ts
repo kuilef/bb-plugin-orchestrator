@@ -41,7 +41,9 @@ export const documentRead=z.object({
  fetchedAt:z.number().int().nonnegative(),expiresAt:z.number().int().nonnegative()
 })
 export type DocumentRead=z.infer<typeof documentRead>
-export const runResult=z.object({reads:z.array(documentRead).optional(),value:z.string(),input:z.number(),output:z.number(),audit:z.array(z.string()).optional()})
+export const deniedOperation=z.enum(["command_execution","file_change","collab_tool_call","external_mcp","ungranted_mcp","web_search"])
+export const runResult=z.object({reads:z.array(documentRead).optional(),value:z.string(),input:z.number(),output:z.number(),audit:z.array(z.string()).optional(),
+  rejected:deniedOperation.optional()})
 export const execution=z.object({
  id:z.string().uuid(),library:z.string().regex(/^[0-9a-f]{64}$/).optional(),profile,web:z.boolean(),shell:z.boolean(),project:z.string(),entries:z.array(item),fixture:z.boolean(),
  prompt:z.string(),model:z.string().regex(/^gpt-[a-z0-9.-]+$/),effort:z.enum(["low","medium","high","xhigh"]),coordinator:z.boolean()

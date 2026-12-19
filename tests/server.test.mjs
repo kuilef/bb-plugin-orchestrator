@@ -52,6 +52,40 @@ function fixture(percent=10){
 }
 const response=(action,summary="task",taskId="01")=>({action,summary,taskId,agents:[],options:[],files:[],memory:"",ideas:[]})
 
+test("Policy rejection isolates the researcher and lets the independent critic finish",async()=>{
+ const f=fixture()
+ await f.update("enable");await f.update("add","test",{quality:"independent"})
+ const agent=(profile,independent)=>({profile,role:profile,independent,model:"gpt-6.3-astra",effort:"xhigh",task:profile})
+ let release
+ const slow=new Promise(resolve=>{release=()=>resolve({value:JSON.stringify({status:"result",summary:"critic finished",checks:["read"],limits:"",files:[]}),input:2,output:3})})
+ f.answers.push({...response("delegate"),agents:[agent("researcher",false),agent("critic",true)]},
+   ()=>({value:"",rejected:"command_execution",input:10,output:6,audit:["denied command_execution"]}),
+   ()=>slow,{...response("delegate"),agents:[agent("reader",false)]},
+   {status:"result",summary:"critic finished",checks:["second source"],limits:"",files:[]},
+   response("accept","critic finished"))
+ const runner=f.start()
+ try{
+   await f.wait(s=>s.calls.some(j=>j.status==="error"))
+   const {state}=await f.read()
+   assert.equal(state.tasks[0].status,"work",state.tasks[0].step)
+   const bad=state.calls.find(c=>c.profile==="researcher")
+   assert.match(state.bulletins.at(-1).note,/command_execution.*researcher.*В работе № 01 · critic/)
+   assert.equal(bad.cause,"permission")
+   assert.match(bad.summary,/command_execution/)
+   assert.equal(bad.input,10)
+   assert.equal(bad.answer,undefined)
+   release()
+   await f.wait(s=>s.tasks[0].status==="done")
+   const after=(await f.read()).state
+   assert.equal(after.calls.find(c=>c.profile==="critic").status,"success")
+   assert.equal(after.calls.filter(c=>c.profile==="researcher").length,1)
+   assert.equal(after.calls.filter(c=>c.profile==="critic").length,1)
+   assert.equal(f.calls.length,6)
+   assert.match(f.calls[3].prompt,/critic finished/)
+   assert.match(f.calls[3].prompt,/command_execution/)
+ }finally{release();await f.close(runner)}
+})
+
 test("SQLite service accepts B and starts C while A is still computing, without replaying A",async()=>{
  const f=fixture()
  const limits={cards:2,parallel:2,calls:0,until:0,web:false,shell:false,projectFiles:false}

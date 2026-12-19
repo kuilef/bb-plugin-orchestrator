@@ -4,7 +4,12 @@
 
 Give a task to one Codex conversation in [BB](https://github.com/get-bb/bb). The coordinator can answer directly, assign work in parallel, ask for an independent check or bring a decision back to you. The board keeps the assignments, evidence and accepted files together.
 
-**Version 0.7.0** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
+**Version 0.7.2** is an experimental Windows plugin. The interface and built-in prompts are in Russian. Background work requires a Codex account with an Astra model available in BB.
+
+## Changes since 0.7.0
+
+- Cards preserve relative paths such as `web/app.js` through review and acceptance. Downloading one file saves it as `app.js`. The plugin does not create directories in your project. Use forward slashes and keep paths within 160 characters. Validation errors identify the file by number and explain the problem.
+- If a worker uses a forbidden operation, the board records the operation type and discards the report. Other workers can finish. A rejected coordinator decision has no effect. Attempts with no confirmed outcome still require a manual check.
 
 ## A worked example
 

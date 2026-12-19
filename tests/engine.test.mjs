@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {fresh,changeState,next,receive,workNeeded,recover,fail,packet,handoff} from "../engine.ts"
 import {change} from "../contract.ts"
+import {knowledge} from "../policy.ts"
 import {workerInstructions} from "../worker.ts"
 import {readFileSync} from "node:fs"
 
@@ -111,4 +112,43 @@ test("Scope, switch, assignment ID and single-use claim guard BB handoff",()=>{
  handoff(s,"deliver","01",h.key,"outcome")
  assert.match(packet(s,next(s)[0],[],""),/outcome/)
  assert.throws(()=>handoff(s,"deliver","01",h.key,"repeat"))
+})
+
+test("Relative artifact names survive author, blind review, verification and final acceptance",()=>{
+ const files=["web/index.html","web/app.js","web/style.css","tests/app.js","папка/דוח 1.txt"]
+   .map(name=>({name,format:name.split(".").at(-1),content:"content of "+name}))
+ const s=working({quality:"code"})
+ const answer=files=>({...wrap({...JSON.parse(report.value),files}),audit:["ok shell exit=0"]})
+ receive(s,next(s)[0].id,plan("delegate",{agents:[{...job(false),profile:"developer"}]}))
+ receive(s,next(s)[0].id,answer(files))
+ receive(s,next(s)[0].id,plan("delegate",{agents:[job(true)]}))
+ const [reviewer]=next(s)
+ const drafts=knowledge(s,reviewer,[],[]).filter(e=>e.id.startsWith("draft-"))
+ assert.deepEqual(drafts.map(e=>e.name).sort(),files.map(f=>f.name).sort())
+ receive(s,reviewer.id,answer([]))
+ receive(s,next(s)[0].id,plan("verify",{files}))
+ const [verifier]=next(s),hash=verifier.checkId
+ receive(s,verifier.id,{...wrap({...JSON.parse(report.value),checks:["APPROVE "+hash]}),
+   audit:["ok shell exit=0","ok memory_get proof-"+hash]})
+ receive(s,next(s)[0].id,plan("accept",{summary:"@"+hash}))
+ assert.equal(s.tasks[0].status,"done")
+ assert.deepEqual(s.tasks[0].files,files)
+ assert.deepEqual(s.tasks[0].proof.files.map(f=>f.name),files.map(f=>f.name))
+})
+test("Reject unsafe Windows paths, conflicting names and invalid contents with a specific reason",()=>{
+ const s=working(),[j]=next(s)
+ const submit=(...files)=>receive(structuredClone(s),j.id,plan("accept",{files}))
+ for(const name of ["../bad.csv","./bad.csv","x/../bad.csv","/bad.csv","x//bad.csv","x/./bad.csv",
+   "D:/bad.csv","\\\\host\\bad.csv","x\\bad.csv","x/aux.csv","NUL/bad.csv","x/LPT1.csv","con .csv",
+   "x./bad.csv","x /bad.csv","x/a:b.csv","x/a\nb.csv","x/"+ "a".repeat(155)+".csv"]){
+   assert.throws(()=>submit({...csv,name}),/путь/i,name)
+ }
+ const nested={...csv,name:"a/records.csv"}
+ assert.throws(()=>submit(nested,{...nested,name:"A/RECORDS.csv"}),/повтор/i)
+ for(const pair of [[csv,{...csv,name:"records.csv/file.csv"}],[{...csv,name:"records.csv/file.csv"},csv]]){
+   assert.throws(()=>submit(...pair),/папк/i)
+ }
+ assert.throws(()=>submit({...nested,format:"md"}),/расширение/i)
+ assert.throws(()=>submit({...nested,content:" "}),/пуст/i)
+ assert.throws(()=>submit({name:"web/a.json",format:"json",content:"private"}),/некорректный JSON/i)
 })

@@ -106,9 +106,11 @@ export function bulletin(s:State,important=false){
  if(!important&&now-(last?.at||s.tasks[0].created)<(s.reportMinutes||60)*60000)return
  const done=s.tasks.filter(t=>t.status==="done"),open=s.tasks.filter(t=>t.status==="backlog")
  const attention=summaryOfWaits(s).slice(0,10).map(t=>"№ "+t.id+(t.waiting?" · зависят "+t.waiting:""))
- const active=s.calls.filter(j=>j.status==="running").map(j=>j.role)
+ const active=s.calls.filter(j=>j.status==="running").map(j=>"В работе "+(j.task?"№ "+j.task+" · ":"")+j.role)
+ const rejected=s.calls.filter(j=>j.status==="error"&&j.cause==="permission"&&(j.end||0)>(last?.at||0)).slice(-3)
+   .map(j=>(j.task?"№ "+j.task+" · ":"")+(j.summary||"Отказ в доступе").slice(0,180))
  const recent=done.filter(t=>t.updated>(last?.at||0)).map(t=>"№ "+t.id+" · "+t.result.slice(0,180)).slice(-5)
- const note=[s.hold||"",...attention.map(id=>"Ждёт "+id),...active,...recent].filter(Boolean).join(" · ")
+ const note=[s.hold||"",...attention.map(id=>"Ждёт "+id),...rejected,...active,...recent].filter(Boolean).join(" · ")
  const summary="Принято "+done.length+" из "+s.tasks.length+" · в очереди "+open.length+" · запусков "+s.spent
  ;(s.bulletins??=[]).push({at:now,summary,note})
  if(s.bulletins.length>100)s.bulletins.shift()

@@ -28,6 +28,30 @@ function launch(s,id,n=1){
   return next(s)
 }
 
+test("Rejected reports are not evidence. Review sees the reason but never the answer",()=>{
+  const s=board(1)
+  s.tasks[0].quality="independent"
+  const [a,b]=launch(s,"01",2)
+  b.independent=true
+  complete(s,a)
+  receive(s,b.id,{rejected:"external_mcp",value:"hidden payload",input:7,output:8})
+  const state=JSON.parse(JSON.stringify(s))
+  const [review]=next(state)
+  assert.ok(review.owner)
+  assert.match(packet(state,review,[],""),/external_mcp/)
+  assert.doesNotMatch(JSON.stringify(state),/hidden payload/)
+  assert.throws(()=>decision(state,review,"01"),/независимой проверки/)
+})
+
+test("A denied coordinator must not make a decision or retry",()=>{
+  const s=board(1)
+  const [owner]=next(s)
+  receive(s,owner.id,{rejected:"web_search",value:"",input:2,output:1})
+  assert.equal(owner.status,"error")
+  assert.equal(owner.cause,"permission")
+  assert.equal(next(s).length,0)
+})
+
 test("03 in progress, 04 and 05 start, 06 waits for 03. Out of order reviews stay local",()=>{
   const s=board(5)
   act(s,"add","wait","",{after:"03"})
